@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Solve LinkedIn Queens puzzles using a trained neural network.",
 
-  "permissions": ["activeTab", "scripting"],
+  "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
     "https://www.linkedin.com/*",
     "http://localhost:8000/*"

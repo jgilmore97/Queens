@@ -1,8 +1,18 @@
 const solveBtn = document.getElementById("solve-btn");
 const resetBtn = document.getElementById("reset-btn");
+const batchToggle = document.getElementById("batch-toggle");
 const statusDot = document.getElementById("status-dot");
 const statusText = document.getElementById("status-text");
 const messageEl = document.getElementById("message");
+
+// Restore persisted batch-placement preference; default to true if unset.
+chrome.storage.local.get({ batchPlacement: true }, ({ batchPlacement }) => {
+  batchToggle.checked = batchPlacement;
+});
+
+batchToggle.addEventListener("change", () => {
+  chrome.storage.local.set({ batchPlacement: batchToggle.checked });
+});
 
 function setMessage(text, type = "") {
   messageEl.textContent = text;
@@ -28,11 +38,44 @@ function setStatus(connected, modelLoaded) {
   }
 }
 
+function trySendMessage(tabId, message) {
+  return new Promise((resolve) => {
+    chrome.tabs.sendMessage(tabId, message, (res) => {
+      // Reading lastError marks it handled, so Chrome doesn't log
+      // "Receiving end does not exist" when no content script is listening.
+      if (chrome.runtime.lastError) {
+        resolve({ ok: false });
+      } else {
+        resolve({ ok: true, res });
+      }
+    });
+  });
+}
+
 async function sendToContentScript(action, extra = {}) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  return new Promise((resolve) => {
-    chrome.tabs.sendMessage(tab.id, { action, ...extra }, resolve);
-  });
+  if (!tab || !tab.url || !tab.url.startsWith("https://www.linkedin.com/")) {
+    return undefined;
+  }
+
+  const message = { action, ...extra };
+  let result = await trySendMessage(tab.id, message);
+
+  // Tabs opened before the extension was (re)loaded have no live content
+  // script. Inject it on demand and retry once.
+  if (!result.ok) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: ["content.js"],
+      });
+      result = await trySendMessage(tab.id, message);
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  return result.ok ? result.res : undefined;
 }
 
 // Check server status on open
@@ -45,7 +88,7 @@ sendToContentScript("check").then((res) => {
   setStatus(res.connected, res.model_loaded);
   if (!res.connected) {
     setMessage(
-      "Start the server:\nQUEENS_CHECKPOINT=<path> uvicorn server.app:app"
+      "Start the server from the repo root:\nmake server"
     );
   }
 });
