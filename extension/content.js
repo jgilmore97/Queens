@@ -10,8 +10,28 @@
  * the user can confirm the solver is ready before navigating to the puzzle.
  */
 
-const SERVER_URL = "http://localhost:8000";
 const CLICK_DELAY_MS = 40;
+
+/**
+ * Call the local server through the background service worker (see
+ * background.js for why). Resolves to { ok, status, body } and rejects
+ * if the server is unreachable.
+ */
+function serverFetch(path, init = {}) {
+  return new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage({ action: "serverFetch", path, init }, (res) => {
+      if (chrome.runtime.lastError || !res || res.status === 0) {
+        reject(new Error(res?.error || chrome.runtime.lastError?.message || "unreachable"));
+      } else {
+        resolve(res);
+      }
+    });
+  });
+}
+
+function fetchHealth() {
+  return serverFetch("/health").then((r) => JSON.parse(r.body));
+}
 const HEATMAP_PAUSE_MS = 150; // pause after showing heatmap before placing queens
 
 // ---------------------------------------------------------------------------
@@ -34,8 +54,7 @@ function updateBadge(connected, modelLoaded) {
 }
 
 function pingServer() {
-  fetch(`${SERVER_URL}/health`)
-    .then((r) => r.json())
+  fetchHealth()
     .then((data) => updateBadge(true, data.model_loaded))
     .catch(() => updateBadge(false, false));
 }
@@ -268,7 +287,7 @@ async function runSolve(batchPlacement = true) {
 
   let response;
   try {
-    response = await fetch(`${SERVER_URL}/solve`, {
+    response = await serverFetch("/solve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ region: puzzle.region, batch_placement: batchPlacement }),
@@ -277,17 +296,16 @@ async function runSolve(batchPlacement = true) {
     return {
       success: false,
       error:
-        "Cannot reach the local solver server. Start it with:\n" +
-        "uvicorn server.app:app",
+        "Cannot reach the local solver server. Start it from the repo root with:\n" +
+        "make server",
     };
   }
 
   if (!response.ok) {
-    const detail = await response.text();
-    return { success: false, error: `Server error ${response.status}: ${detail}` };
+    return { success: false, error: `Server error ${response.status}: ${response.body}` };
   }
 
-  const data = await response.json();
+  const data = JSON.parse(response.body);
   const grid = document.querySelector('[data-testid="interactive-grid"]');
   let totalQueens = 0;
 
@@ -316,8 +334,7 @@ async function runSolve(batchPlacement = true) {
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.action === "check") {
-    fetch(`${SERVER_URL}/health`)
-      .then((r) => r.json())
+    fetchHealth()
       .then((data) => sendResponse({ connected: true, model_loaded: data.model_loaded }))
       .catch(() => sendResponse({ connected: false, model_loaded: false }));
     return true;
